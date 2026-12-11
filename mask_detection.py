@@ -64,11 +64,14 @@ def load_saved_history():
         return None
 
 
-def train_new_model(epochs=15):
-    """Train the CNN only if mask_model.h5 does not already exist."""
+def train_new_model(epochs=15, overwrite=False, progress_callback=None):
+    """Train the CNN using data/ and save mask_model.h5, history JSON, and graphs."""
     save_path = find_model_path()
-    if os.path.exists(save_path):
-        raise FileExistsError("mask_model.h5 already exists! Keeping existing model.")
+    if os.path.exists(save_path) and not overwrite:
+        raise FileExistsError("mask_model.h5 already exists! Enable overwrite to retrain.")
+
+    if not os.path.exists(DATA_DIR):
+        raise FileNotFoundError(f"Dataset folder not found: {DATA_DIR}")
 
     os.makedirs(MODELS_DIR, exist_ok=True)
     os.makedirs(ASSETS_DIR, exist_ok=True)
@@ -116,7 +119,15 @@ def train_new_model(epochs=15):
         metrics=["accuracy"],
     )
 
-    history = model.fit(train_data, epochs=epochs, validation_data=val_data)
+    callbacks = []
+    if progress_callback is not None:
+        class ProgressCallback(tf.keras.callbacks.Callback):
+            def on_epoch_end(self, epoch, logs=None):
+                progress_callback(epoch + 1, epochs, logs or {})
+
+        callbacks.append(ProgressCallback())
+
+    history = model.fit(train_data, epochs=epochs, validation_data=val_data, callbacks=callbacks)
     model.save(save_path)
 
     # Save training history so Model Information page can display exact numbers
