@@ -1,65 +1,52 @@
 """
 voice_alert.py
-Simple text-to-speech alert system using pyttsx3 with a cooldown timer.
+Plays a voice message using pyttsx3 without freezing the camera screen.
 """
 
 import threading
 import time
 import pyttsx3
-
-try:
-    import pythoncom
-except ImportError:
-    pythoncom = None
+import pythoncom
 
 ALERT_MESSAGE = "Please remove your mask to mark your attendance."
 
 
 class VoiceAlert:
-    def __init__(self, cooldown_seconds=6):
-        self.cooldown_seconds = cooldown_seconds
-        self.last_spoken_time = 0
-        self.is_speaking = False
+    cooldown_seconds = 6
+    last_spoken_time = 0
+    is_speaking = False
 
-    def _speak_in_background(self, text):
-        """Run pyttsx3 inside a background thread so the Streamlit UI does not freeze."""
+    @staticmethod
+    def _play_voice(text):
+        # Speak in a background thread so the video feed stays smooth
         try:
-            # Windows COM initialization is needed when pyttsx3 runs in a separate thread
-            if pythoncom is not None:
-                pythoncom.CoInitialize()
-
+            pythoncom.CoInitialize()  # Required on Windows for pyttsx3 in threads
             engine = pyttsx3.init()
             engine.setProperty("rate", 160)
             engine.say(text)
             engine.runAndWait()
             engine.stop()
-        except Exception as e:
-            print("Voice alert error:", e)
+        except Exception as error:
+            print("Voice alert skipped:", error)
         finally:
-            self.is_speaking = False
-            if pythoncom is not None:
-                try:
-                    pythoncom.CoUninitialize()
-                except Exception:
-                    pass
+            VoiceAlert.is_speaking = False
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
 
-    def speak(self, text=ALERT_MESSAGE):
-        """Speak the alert message only if the cooldown time has passed."""
-        current_time = time.time()
-
-        # Skip if already speaking or still inside cooldown window
-        if self.is_speaking:
+    @staticmethod
+    def speak(text=ALERT_MESSAGE):
+        # Wait for the cooldown time before repeating the alert
+        now = time.time()
+        if VoiceAlert.is_speaking:
             return False
-        if (current_time - self.last_spoken_time) < self.cooldown_seconds:
+        if (now - VoiceAlert.last_spoken_time) < VoiceAlert.cooldown_seconds:
             return False
 
-        self.last_spoken_time = current_time
-        self.is_speaking = True
+        VoiceAlert.last_spoken_time = now
+        VoiceAlert.is_speaking = True
 
-        thread = threading.Thread(
-            target=self._speak_in_background,
-            args=(text,),
-            daemon=True,
-        )
-        thread.start()
+        worker = threading.Thread(target=VoiceAlert._play_voice, args=(text,), daemon=True)
+        worker.start()
         return True

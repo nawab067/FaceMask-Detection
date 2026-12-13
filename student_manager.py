@@ -1,6 +1,6 @@
 """
 student_manager.py
-Handles registering students, saving unmasked face photos, storing embeddings, and deleting records.
+Saves student details, unmasked face photos, and face embeddings inside the students/ folder.
 """
 
 import json
@@ -10,70 +10,80 @@ from datetime import datetime
 import cv2
 import numpy as np
 
+from face_recognition import FaceRecognition
+from mask_detection import MaskDetector
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_STUDENTS_DIR = os.path.join(BASE_DIR, "students")
 
 
 class StudentManager:
-    def __init__(self, students_dir=DEFAULT_STUDENTS_DIR):
-        self.students_dir = students_dir
-        self.metadata_file = os.path.join(self.students_dir, "students.json")
-        self.embeddings_file = os.path.join(self.students_dir, "embeddings.json")
+    students_folder = os.path.join(BASE_DIR, "students")
 
-        os.makedirs(self.students_dir, exist_ok=True)
-        if not os.path.exists(self.metadata_file):
-            self._save_json(self.metadata_file, {})
-        if not os.path.exists(self.embeddings_file):
-            self._save_json(self.embeddings_file, {})
+    @staticmethod
+    def _get_files():
+        # Make sure students/ folder and JSON files exist
+        os.makedirs(StudentManager.students_folder, exist_ok=True)
+        info_file = os.path.join(StudentManager.students_folder, "students.json")
+        emb_file = os.path.join(StudentManager.students_folder, "embeddings.json")
 
-    def _load_json(self, path):
+        if not os.path.exists(info_file):
+            StudentManager._write_json(info_file, {})
+        if not os.path.exists(emb_file):
+            StudentManager._write_json(emb_file, {})
+        return info_file, emb_file
+
+    @staticmethod
+    def _read_json(path):
         try:
             with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return data if isinstance(data, dict) else {}
+                return json.load(f)
         except Exception:
             return {}
 
-    def _save_json(self, path, data):
+    @staticmethod
+    def _write_json(path, data):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
 
-    def _safe_folder_name(self, student_id):
-        """Replace unsafe characters so student_id can be used as a folder name."""
-        safe = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in student_id.strip())
-        return safe or "student"
+    @staticmethod
+    def _clean_folder_name(student_id):
+        # Keep only letters, numbers, - and _ for safe folder names
+        cleaned = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in student_id.strip())
+        return cleaned or "student"
 
-    def get_all_students(self):
-        """Return a list of all registered student dictionaries."""
-        data = self._load_json(self.metadata_file)
+    @staticmethod
+    def get_all_students():
+        info_file, _ = StudentManager._get_files()
+        data = StudentManager._read_json(info_file)
         students = list(data.values())
-        students.sort(key=lambda s: s["student_id"])
+        students.sort(key=lambda item: item["student_id"])
         return students
 
-    def get_total_students(self):
-        return len(self._load_json(self.metadata_file))
+    @staticmethod
+    def get_total_students():
+        info_file, _ = StudentManager._get_files()
+        return len(StudentManager._read_json(info_file))
 
-    def get_embeddings(self):
-        """Return {student_id: {'name': str, 'embeddings': [np.array, ...]}}."""
-        metadata = self._load_json(self.metadata_file)
-        raw_embeddings = self._load_json(self.embeddings_file)
+    @staticmethod
+    def get_embeddings():
+        # Return each student's name and saved face embeddings
+        info_file, emb_file = StudentManager._get_files()
+        students = StudentManager._read_json(info_file)
+        embeddings = StudentManager._read_json(emb_file)
 
-        known_students = {}
-        for student_id, info in metadata.items():
-            vectors = [np.array(v, dtype=np.float32) for v in raw_embeddings.get(student_id, [])]
+        known = {}
+        for student_id, details in students.items():
+            vectors = [np.array(v, dtype=np.float32) for v in embeddings.get(student_id, [])]
             if vectors:
-                known_students[student_id] = {
-                    "name": info["name"],
-                    "embeddings": vectors,
-                }
-        return known_students
+                known[student_id] = {"name": details["name"], "embeddings": vectors}
+        return known
 
-    def get_image_path(self, relative_path):
-        """Convert stored relative path into full file path."""
-        return os.path.join(self.students_dir, relative_path)
+    @staticmethod
+    def get_image_path(relative_path):
+        return os.path.join(StudentManager.students_folder, relative_path)
 
-    def register_student(self, student_id, name, images, face_recognizer, mask_detector=None, overwrite=False):
-        """Save unmasked face photos and embeddings for a student."""
+    @staticmethod
+    def register_student(student_id, name, images, overwrite=False):
         student_id = student_id.strip()
         name = name.strip()
 
@@ -83,99 +93,98 @@ class StudentManager:
             return False, "Please enter a Student Name."
         if not images:
             return False, "Please capture or upload at least one unmasked face image."
-        if not face_recognizer.is_loaded():
-            return False, face_recognizer.error_message or "Face recognition model is not loaded."
+        if not FaceRecognition.is_loaded():
+            return False, FaceRecognition.error_message or "Face recognition model is not loaded."
 
-        metadata = self._load_json(self.metadata_file)
-        embeddings_data = self._load_json(self.embeddings_file)
+        info_file, emb_file = StudentManager._get_files()
+        students = StudentManager._read_json(info_file)
+        embeddings = StudentManager._read_json(emb_file)
 
-        if student_id in metadata and not overwrite:
+        if student_id in students and not overwrite:
             return False, f"Student ID '{student_id}' already exists."
 
-        folder_name = self._safe_folder_name(student_id)
-        student_folder = os.path.join(self.students_dir, folder_name)
-        if overwrite and os.path.exists(student_folder):
-            shutil.rmtree(student_folder, ignore_errors=True)
-        os.makedirs(student_folder, exist_ok=True)
+        folder_name = StudentManager._clean_folder_name(student_id)
+        person_folder = os.path.join(StudentManager.students_folder, folder_name)
+        if overwrite and os.path.exists(person_folder):
+            shutil.rmtree(person_folder, ignore_errors=True)
+        os.makedirs(person_folder, exist_ok=True)
 
-        saved_embeddings = []
-        saved_images = []
-        masked_count = 0
-        no_face_count = 0
+        saved_vectors = []
+        saved_photos = []
+        masked_skipped = 0
+        no_face_skipped = 0
 
         for img in images:
             if img is None or img.size == 0:
                 continue
 
-            # Reject images where the student is still wearing a mask
-            if mask_detector is not None and mask_detector.is_loaded():
-                preds = mask_detector.predict_frame(img)
+            # Reject photos if the student is wearing a mask
+            if MaskDetector.is_loaded():
+                preds = MaskDetector.predict_frame(img)
                 if not preds:
-                    no_face_count += 1
+                    no_face_skipped += 1
                     continue
                 if preds[0]["has_mask"]:
-                    masked_count += 1
+                    masked_skipped += 1
                     continue
                 face_data = preds[0]["face_data"]
             else:
-                face_data = face_recognizer.detect_largest_face(img)
+                face_data = FaceRecognition.detect_largest_face(img)
                 if face_data is None:
-                    no_face_count += 1
+                    no_face_skipped += 1
                     continue
 
-            embedding = face_recognizer.get_embedding(img, face_data=face_data)
-            if embedding is None:
-                no_face_count += 1
+            vector = FaceRecognition.get_embedding(img, face_data=face_data)
+            if vector is None:
+                no_face_skipped += 1
                 continue
 
-            filename = f"sample_{len(saved_images) + 1}.jpg"
-            full_path = os.path.join(student_folder, filename)
-            cv2.imwrite(full_path, img)
+            photo_name = f"sample_{len(saved_photos) + 1}.jpg"
+            cv2.imwrite(os.path.join(person_folder, photo_name), img)
+            saved_photos.append(os.path.join(folder_name, photo_name))
+            saved_vectors.append(vector.tolist())
 
-            saved_images.append(os.path.join(folder_name, filename))
-            saved_embeddings.append(embedding.tolist())
+        if not saved_vectors:
+            shutil.rmtree(person_folder, ignore_errors=True)
+            reason = "No valid unmasked face was found."
+            if masked_skipped > 0:
+                reason += f" ({masked_skipped} photo(s) had a mask on.)"
+            elif no_face_skipped > 0:
+                reason += f" ({no_face_skipped} photo(s) had no clear face.)"
+            return False, reason
 
-        if not saved_embeddings:
-            shutil.rmtree(student_folder, ignore_errors=True)
-            msg = "No valid unmasked face was found."
-            if masked_count > 0:
-                msg += f" ({masked_count} photo(s) had a mask on.)"
-            elif no_face_count > 0:
-                msg += f" ({no_face_count} photo(s) had no clear face.)"
-            return False, msg
-
-        metadata[student_id] = {
+        students[student_id] = {
             "student_id": student_id,
             "name": name,
             "folder_name": folder_name,
-            "sample_count": len(saved_embeddings),
+            "sample_count": len(saved_vectors),
             "registered_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "image_paths": saved_images,
+            "image_paths": saved_photos,
         }
-        embeddings_data[student_id] = saved_embeddings
+        embeddings[student_id] = saved_vectors
 
-        self._save_json(self.metadata_file, metadata)
-        self._save_json(self.embeddings_file, embeddings_data)
+        StudentManager._write_json(info_file, students)
+        StudentManager._write_json(emb_file, embeddings)
+        return True, f"Registered {name} ({student_id}) with {len(saved_vectors)} face sample(s)."
 
-        return True, f"Registered {name} ({student_id}) with {len(saved_embeddings)} face sample(s)."
-
-    def delete_student(self, student_id):
-        """Delete a student's images, metadata, and face embeddings."""
+    @staticmethod
+    def delete_student(student_id):
         student_id = student_id.strip()
-        metadata = self._load_json(self.metadata_file)
-        embeddings_data = self._load_json(self.embeddings_file)
+        info_file, emb_file = StudentManager._get_files()
+        students = StudentManager._read_json(info_file)
+        embeddings = StudentManager._read_json(emb_file)
 
-        if student_id not in metadata:
+        if student_id not in students:
             return False, f"Student ID '{student_id}' not found."
 
-        folder_name = metadata[student_id].get("folder_name", self._safe_folder_name(student_id))
-        student_folder = os.path.join(self.students_dir, folder_name)
-        if os.path.exists(student_folder):
-            shutil.rmtree(student_folder, ignore_errors=True)
+        folder_name = students[student_id].get("folder_name", StudentManager._clean_folder_name(student_id))
+        person_folder = os.path.join(StudentManager.students_folder, folder_name)
+        if os.path.exists(person_folder):
+            shutil.rmtree(person_folder, ignore_errors=True)
 
-        metadata.pop(student_id, None)
-        embeddings_data.pop(student_id, None)
+        students.pop(student_id, None)
+        embeddings.pop(student_id, None)
 
-        self._save_json(self.metadata_file, metadata)
-        self._save_json(self.embeddings_file, embeddings_data)
+        StudentManager._write_json(info_file, students)
+        StudentManager._write_json(emb_file, embeddings)
         return True, f"Deleted student '{student_id}'."

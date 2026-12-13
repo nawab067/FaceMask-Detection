@@ -1,7 +1,7 @@
 """
-app.py
+main.py
 Streamlit Frontend for AI-Based Face Mask Detection & Smart Attendance Management System.
-Run with: streamlit run app.py
+Run with: streamlit run main.py
 """
 
 import os
@@ -35,18 +35,11 @@ st.set_page_config(
 
 
 @st.cache_resource
-def load_mask_detector():
-    return MaskDetector()
-
-
-@st.cache_resource
-def load_face_recognizer():
-    return FaceRecognition()
-
-
-@st.cache_resource
-def load_voice_alert():
-    return VoiceAlert(cooldown_seconds=6)
+def init_models():
+    """Load TensorFlow mask model and OpenCV face recognition models once."""
+    MaskDetector.load()
+    FaceRecognition.load()
+    return True
 
 
 def open_camera(camera_index):
@@ -66,11 +59,9 @@ def draw_box_and_label(frame, box, color, top_text, bottom_text=""):
     x, y, w, h = box
     cv2.rectangle(frame, (x, y), (x + w, y + h), color, 2)
 
-    # Top label (Mask status + confidence)
     y_top = max(25, y - 10)
     cv2.putText(frame, top_text, (x, y_top), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
 
-    # Bottom label (Student Name / ID or Unknown Person)
     if bottom_text:
         y_bottom = min(frame.shape[0] - 10, y + h + 25)
         cv2.putText(frame, bottom_text, (x, y_bottom), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
@@ -79,15 +70,15 @@ def draw_box_and_label(frame, box, color, top_text, bottom_text=""):
 # ---------------------------------------------------------
 # Page 1: Dashboard
 # ---------------------------------------------------------
-def show_dashboard(student_manager, attendance_manager):
+def show_dashboard():
     st.title("Smart Attendance Dashboard")
     st.write("Overview of registered students, daily attendance, and unknown visitor detections.")
 
     selected_date = st.date_input("Select Date", value=datetime.now().date())
     date_str = selected_date.strftime("%Y-%m-%d")
 
-    total_students = student_manager.get_total_students()
-    stats = attendance_manager.get_stats(total_students, target_date=date_str)
+    total_students = StudentManager.get_total_students()
+    stats = AttendanceManager.get_stats(total_students, target_date=date_str)
 
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Total Registered Students", stats["total_registered"])
@@ -125,13 +116,15 @@ def show_dashboard(student_manager, attendance_manager):
         st.dataframe(stats["recent_records"], width="stretch", hide_index=True)
 
 
-
-def show_live_detection(mask_detector, face_recognizer, student_manager, attendance_manager, voice_alert):
+# ---------------------------------------------------------
+# Page 2: Live Detection
+# ---------------------------------------------------------
+def show_live_detection():
     st.title("Live Face Mask Detection & Attendance")
     st.write("Start the webcam to detect face masks, play voice reminders, recognize students, and mark attendance.")
 
-    if not mask_detector.is_loaded():
-        st.error(f"Mask model not loaded: {mask_detector.error_message}")
+    if not MaskDetector.is_loaded():
+        st.error(f"Mask model not loaded: {MaskDetector.error_message}")
         return
 
     if "camera_on" not in st.session_state:
@@ -162,7 +155,7 @@ def show_live_detection(mask_detector, face_recognizer, student_manager, attenda
         video_box.info("Click **Start Camera** to open the webcam.")
         return
 
-    known_students = student_manager.get_embeddings()
+    known_students = StudentManager.get_embeddings()
     cap = open_camera(cam_index)
 
     if not cap.isOpened():
@@ -178,7 +171,7 @@ def show_live_detection(mask_detector, face_recognizer, student_manager, attenda
                 st.session_state["camera_on"] = False
                 break
 
-            predictions = mask_detector.predict_frame(frame)
+            predictions = MaskDetector.predict_frame(frame)
 
             if not predictions:
                 mask_box.info("Mask Detection: No face detected")
@@ -205,22 +198,21 @@ def show_live_detection(mask_detector, face_recognizer, student_manager, attenda
                             first_att_msg = ALERT_MESSAGE
                             first_att_type = "error"
                     else:
-                        # No mask -> recognize student with separate face recognition module
                         student_id, student_name, sim = None, "Unknown Person", 0.0
-                        if face_recognizer.is_loaded():
-                            emb = face_recognizer.get_embedding(frame, face_data=pred["face_data"])
-                            student_id, student_name, sim = face_recognizer.recognize_face(emb, known_students)
+                        if FaceRecognition.is_loaded():
+                            emb = FaceRecognition.get_embedding(frame, face_data=pred["face_data"])
+                            student_id, student_name, sim = FaceRecognition.recognize_face(emb, known_students)
 
                         if student_id is not None:
                             id_label = f"{student_name} ({student_id})"
-                            att_res = attendance_manager.mark_attendance(student_id, student_name)
+                            att_res = AttendanceManager.mark_attendance(student_id, student_name)
                             if i == 0:
                                 first_student_text = f"{student_name} (ID: {student_id}) | Match: {sim * 100:.1f}%"
                                 first_att_msg = att_res["message"]
                                 first_att_type = "success"
                         else:
                             id_label = "Unknown Person"
-                            attendance_manager.record_unknown_person(cooldown_seconds=8)
+                            AttendanceManager.record_unknown_person(cooldown_seconds=8)
                             if i == 0:
                                 first_student_text = "Unknown Person"
                                 first_att_msg = "Unknown Person - Attendance Not Marked"
@@ -228,16 +220,14 @@ def show_live_detection(mask_detector, face_recognizer, student_manager, attenda
 
                         draw_box_and_label(frame, box, GREEN_BOX, top_label, id_label)
 
-                # Show warning text & speak alert if anyone is wearing a mask
                 if any_masked:
                     cv2.putText(frame, ALERT_MESSAGE, (20, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.65, RED_BOX, 2)
                     voice_box.warning(ALERT_MESSAGE)
                     if use_voice:
-                        voice_alert.speak(ALERT_MESSAGE)
+                        VoiceAlert.speak(ALERT_MESSAGE)
                 else:
                     voice_box.empty()
 
-                # Update right-side info panels
                 first_conf = first_result["confidence"] * 100
                 if first_result["has_mask"]:
                     mask_box.error(f"Mask Detection: {first_result['label']} ({first_conf:.1f}%)")
@@ -255,19 +245,40 @@ def show_live_detection(mask_detector, face_recognizer, student_manager, attenda
                 else:
                     attendance_box.info(f"Attendance: {first_att_msg}")
 
-            # Convert BGR to RGB for Streamlit display
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             video_box.image(rgb_frame, channels="RGB", width="stretch")
             time.sleep(0.03)
     finally:
-        # Always release webcam when stopped or switching pages
         cap.release()
 
 
 # ---------------------------------------------------------
 # Page 3: Student Management
 # ---------------------------------------------------------
-def show_student_management(mask_detector, face_recognizer, student_manager):
+def capture_photos_from_camera(camera_index, count):
+    """Capture one or more photos from the selected webcam safely."""
+    cap = open_camera(camera_index)
+    if not cap.isOpened():
+        st.error("Could not open camera.")
+        return []
+
+    photos = []
+    try:
+        # Warm up camera sensor for a few frames
+        for _ in range(5):
+            cap.read()
+        for _ in range(count):
+            ret, frame = cap.read()
+            if ret and frame is not None:
+                photos.append(frame)
+            if count > 1:
+                time.sleep(0.3)
+    finally:
+        cap.release()
+    return photos
+
+
+def show_student_management():
     st.title("Student Management")
     st.write("Register students with unmasked face photos and manage saved student records.")
 
@@ -288,36 +299,16 @@ def show_student_management(mask_detector, face_recognizer, student_manager):
             c1, c2, c3 = st.columns(3)
 
             if c1.button("Capture 1 Photo", width="stretch"):
-                cap = open_camera(cam_idx)
-                if not cap.isOpened():
-                    st.error("Could not open camera.")
-                else:
-                    try:
-                        for _ in range(5):
-                            cap.read()
-                        ret, frame = cap.read()
-                        if ret and frame is not None:
-                            st.session_state["sample_photos"].append(frame)
-                            st.success("Captured 1 photo.")
-                    finally:
-                        cap.release()
+                new_photos = capture_photos_from_camera(cam_idx, 1)
+                if new_photos:
+                    st.session_state["sample_photos"].extend(new_photos)
+                    st.success("Captured 1 photo.")
 
             if c2.button("Capture 5 Photos", type="primary", width="stretch"):
-                cap = open_camera(cam_idx)
-                if not cap.isOpened():
-                    st.error("Could not open camera.")
-                else:
-                    try:
-                        for _ in range(5):
-                            cap.read()
-                        for _ in range(5):
-                            ret, frame = cap.read()
-                            if ret and frame is not None:
-                                st.session_state["sample_photos"].append(frame)
-                            time.sleep(0.3)
-                        st.success("Captured 5 photos.")
-                    finally:
-                        cap.release()
+                new_photos = capture_photos_from_camera(cam_idx, 5)
+                if new_photos:
+                    st.session_state["sample_photos"].extend(new_photos)
+                    st.success(f"Captured {len(new_photos)} photos.")
 
             if c3.button("Clear Photos", width="stretch"):
                 st.session_state["sample_photos"] = []
@@ -338,12 +329,10 @@ def show_student_management(mask_detector, face_recognizer, student_manager):
                         if img is not None:
                             all_images.append(img)
 
-                ok, message = student_manager.register_student(
+                ok, message = StudentManager.register_student(
                     student_id=student_id,
                     name=student_name,
                     images=all_images,
-                    face_recognizer=face_recognizer,
-                    mask_detector=mask_detector,
                     overwrite=overwrite,
                 )
                 if ok:
@@ -364,7 +353,7 @@ def show_student_management(mask_detector, face_recognizer, student_manager):
                     cols[idx % 3].image(rgb, caption=f"Photo {idx + 1}", width="stretch")
 
     with tab2:
-        students = student_manager.get_all_students()
+        students = StudentManager.get_all_students()
         st.subheader(f"Registered Students ({len(students)})")
 
         if not students:
@@ -375,7 +364,7 @@ def show_student_management(mask_detector, face_recognizer, student_manager):
                     col_img, col_txt, col_btn = st.columns([1, 3, 1])
                     with col_img:
                         if student["image_paths"]:
-                            img_path = student_manager.get_image_path(student["image_paths"][0])
+                            img_path = StudentManager.get_image_path(student["image_paths"][0])
                             if os.path.exists(img_path):
                                 st.image(img_path, width=90)
                     with col_txt:
@@ -383,7 +372,7 @@ def show_student_management(mask_detector, face_recognizer, student_manager):
                         st.caption(f"Face Samples: {student['sample_count']} | Registered: {student['registered_at']}")
                     with col_btn:
                         if st.button("Delete", key=f"delete_{student['student_id']}", width="stretch"):
-                            ok, msg = student_manager.delete_student(student["student_id"])
+                            ok, msg = StudentManager.delete_student(student["student_id"])
                             if ok:
                                 st.success(msg)
                                 st.rerun()
@@ -394,11 +383,11 @@ def show_student_management(mask_detector, face_recognizer, student_manager):
 # ---------------------------------------------------------
 # Page 4: Attendance Records
 # ---------------------------------------------------------
-def show_attendance_records(student_manager, attendance_manager):
+def show_attendance_records():
     st.title("Attendance Records")
     st.write("Search by student name or ID, filter by date, and export attendance to CSV.")
 
-    full_df = attendance_manager.get_records()
+    full_df = AttendanceManager.get_records()
     dates = sorted(set(full_df["Date"].tolist()) | {datetime.now().strftime("%Y-%m-%d")}, reverse=True)
     dates = [d for d in dates if d]
 
@@ -413,9 +402,9 @@ def show_attendance_records(student_manager, attendance_manager):
     )
 
     date_value = None if selected_date == "All Dates" else selected_date
-    students = student_manager.get_all_students()
+    students = StudentManager.get_all_students()
 
-    filtered_df = attendance_manager.filter_records(
+    filtered_df = AttendanceManager.filter_records(
         search_text=search_text,
         target_date=date_value,
         status=status_filter,
@@ -453,7 +442,8 @@ def _run_training_with_progress(epochs, overwrite):
 
     try:
         train_new_model(epochs=epochs, overwrite=overwrite, progress_callback=on_epoch_done)
-        load_mask_detector.clear()
+        init_models.clear()
+        MaskDetector.load()
         st.success("Model trained and saved successfully!")
         st.rerun()
     except Exception as e:
@@ -463,14 +453,14 @@ def _run_training_with_progress(epochs, overwrite):
 # ---------------------------------------------------------
 # Page 5: Model Information
 # ---------------------------------------------------------
-def show_model_info(mask_detector, face_recognizer):
+def show_model_info():
     st.title("Model Information")
     st.write("Details about the preserved TensorFlow CNN mask model and training curves.")
 
     model_path = find_model_path()
     c1, c2, c3 = st.columns(3)
-    c1.metric("Mask Model Status", "Loaded" if mask_detector.is_loaded() else "Not Found")
-    c2.metric("Face Recognition", "Ready" if face_recognizer.is_loaded() else "Not Ready")
+    c1.metric("Mask Model Status", "Loaded" if MaskDetector.is_loaded() else "Not Found")
+    c2.metric("Face Recognition", "Ready" if FaceRecognition.is_loaded() else "Not Ready")
     size_text = f"{os.path.getsize(model_path) / (1024 * 1024):.1f} MB" if os.path.exists(model_path) else "N/A"
     c3.metric("Model File Size", size_text)
 
@@ -480,9 +470,9 @@ def show_model_info(mask_detector, face_recognizer):
     st.write("- **Classes:** `with_mask`, `without_mask`")
     st.write("- **Activation / Loss:** `sigmoid` / `binary_crossentropy`")
 
-    if mask_detector.is_loaded():
+    if MaskDetector.is_loaded():
         with st.expander("View CNN Architecture Summary"):
-            st.code(mask_detector.get_summary_text(), language="text")
+            st.code(MaskDetector.get_summary_text(), language="text")
 
     history = load_saved_history()
     if history:
@@ -492,10 +482,10 @@ def show_model_info(mask_detector, face_recognizer):
         if "val_accuracy" in history:
             m2.metric("Final Validation Accuracy", f"{history['val_accuracy'][-1] * 100:.2f}%")
 
-    if mask_detector.is_loaded() and os.path.exists(DATA_DIR):
+    if MaskDetector.is_loaded() and os.path.exists(DATA_DIR):
         if st.button("Check Validation Accuracy on Dataset (No Retraining)"):
             with st.spinner("Evaluating existing model..."):
-                metrics = mask_detector.evaluate_on_dataset()
+                metrics = MaskDetector.evaluate_on_dataset()
             if metrics:
                 st.success(
                     f"Validation Accuracy: {metrics['val_accuracy'] * 100:.2f}% | "
@@ -511,7 +501,6 @@ def show_model_info(mask_detector, face_recognizer):
         if loss_graph:
             g2.image(loss_graph, caption="Loss Graph", width="stretch")
 
-    # Train if missing, or allow optional confirmed retraining
     if not os.path.exists(model_path):
         st.warning("`mask_model.h5` is missing. Train the CNN model using the `data/` folder below.")
         epochs = st.slider("Epochs", 5, 30, 15)
@@ -530,11 +519,7 @@ def show_model_info(mask_detector, face_recognizer):
 # Main App & Sidebar Navigation
 # ---------------------------------------------------------
 def main():
-    mask_detector = load_mask_detector()
-    face_recognizer = load_face_recognizer()
-    voice_alert = load_voice_alert()
-    student_manager = StudentManager()
-    attendance_manager = AttendanceManager()
+    init_models()
 
     st.sidebar.title("Smart Attendance AI")
     page = st.sidebar.radio(
@@ -548,26 +533,24 @@ def main():
         ],
     )
 
-    # Stop camera automatically if user switches to another page
     if page != "Live Detection" and st.session_state.get("camera_on", False):
         st.session_state["camera_on"] = False
 
     st.sidebar.divider()
-    st.sidebar.write("Mask Model:", "Ready" if mask_detector.is_loaded() else "Missing")
-    st.sidebar.write("Face Recognition:", "Ready" if face_recognizer.is_loaded() else "Missing")
-    st.sidebar.write("Registered Students:", student_manager.get_total_students())
+    st.sidebar.write("Mask Model:", "Ready" if MaskDetector.is_loaded() else "Missing")
+    st.sidebar.write("Face Recognition:", "Ready" if FaceRecognition.is_loaded() else "Missing")
+    st.sidebar.write("Registered Students:", StudentManager.get_total_students())
 
     if page == "Dashboard":
-        show_dashboard(student_manager, attendance_manager)
+        show_dashboard()
     elif page == "Live Detection":
-        show_live_detection(mask_detector, face_recognizer, student_manager, attendance_manager, voice_alert)
+        show_live_detection()
     elif page == "Student Management":
-        show_student_management(mask_detector, face_recognizer, student_manager)
+        show_student_management()
     elif page == "Attendance Records":
-        show_attendance_records(student_manager, attendance_manager)
+        show_attendance_records()
     elif page == "Model Information":
-        show_model_info(mask_detector, face_recognizer)
-
+        show_model_info()
 
 
 if __name__ == "__main__":
