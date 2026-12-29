@@ -101,3 +101,18 @@ class FaceRecognition:
             return best_id, best_name, best_score
 
         return None, "Unknown Person", best_score
+
+    @staticmethod
+    def verify_student(embedding, saved_embeddings):
+        """Verify if a live face matches one specific student's saved embeddings (2nd-step check)."""
+        if embedding is None or not saved_embeddings:
+            return False, 0.0
+
+        best_score = 0.0
+        for saved_emb in saved_embeddings:
+            score = float(np.dot(embedding, saved_emb))
+            if score > best_score:
+                best_score = score
+
+        is_match = best_score >= FaceRecognition.threshold
+        return is_match, best_score

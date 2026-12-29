@@ -226,9 +226,9 @@ class MaskDetector:
             # Convert BGR (OpenCV) to RGB (Keras training format) and normalize to 0..1
             face_rgb = cv2.cvtColor(face_crop, cv2.COLOR_BGR2RGB)
             face_resized = cv2.resize(face_rgb, IMAGE_SIZE)
-            face_input = (face_resized / 255.0).reshape(1, 150, 150, 3)
+            face_input = (face_resized.astype("float32") / 255.0).reshape(1, 150, 150, 3)
 
-            score = float(MaskDetector.model.predict(face_input, verbose=0)[0][0])
+            score = float(MaskDetector.model(face_input, training=False).numpy()[0][0])
 
             # Output > 0.5 means without_mask, <= 0.5 means with_mask
             if score > 0.5:

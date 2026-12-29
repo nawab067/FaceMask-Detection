@@ -12,6 +12,7 @@ import numpy as np
 
 from face_recognition import FaceRecognition
 from mask_detection import MaskDetector
+from qr_manager import QRManager
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -81,6 +82,72 @@ class StudentManager:
     @staticmethod
     def get_image_path(relative_path):
         return os.path.join(StudentManager.students_folder, relative_path)
+
+    @staticmethod
+    def get_student(student_id):
+        """Retrieve one student's profile and saved face embeddings by Student ID."""
+        clean_id = str(student_id).strip()
+        info_file, emb_file = StudentManager._get_files()
+        students = StudentManager._read_json(info_file)
+
+        matched_key = clean_id if clean_id in students else None
+        if matched_key is None:
+            for sid in students:
+                if StudentManager._clean_folder_name(sid) == clean_id:
+                    matched_key = sid
+                    break
+        if matched_key is None:
+            return None
+
+        embeddings = StudentManager._read_json(emb_file)
+        vectors = [np.array(v, dtype=np.float32) for v in embeddings.get(matched_key, [])]
+        return {
+            "details": students[matched_key],
+            "embeddings": vectors,
+        }
+
+    @staticmethod
+    def ensure_qr_code(student_id, force_refresh=False):
+        """Return the plain Student QR Code path, syncing with Supabase Storage if configured."""
+        clean_id = str(student_id).strip()
+        info_file, _ = StudentManager._get_files()
+        students = StudentManager._read_json(info_file)
+        if clean_id not in students:
+            return None
+
+        student = students[clean_id]
+        qr_rel = student.get("qr_path")
+        if not force_refresh and qr_rel and student.get("qr_version") == 8:
+            qr_full = StudentManager.get_image_path(qr_rel)
+            if os.path.exists(qr_full):
+                return qr_full
+
+        folder_name = student.get("folder_name", StudentManager._clean_folder_name(clean_id))
+        qr_rel = os.path.join(folder_name, "qr_code.png")
+        qr_full = StudentManager.get_image_path(qr_rel)
+
+        qr_url = ""
+        if QRManager.is_supabase_configured():
+            first_photo = None
+            if student.get("image_paths"):
+                candidate = StudentManager.get_image_path(student["image_paths"][0])
+                if os.path.exists(candidate):
+                    first_photo = candidate
+            expected_url = QRManager.get_supabase_card_url(clean_id)
+            student["card_url"] = expected_url
+            card_path = QRManager.save_scanned_card(student, photo_path=first_photo)
+            ok_up, url_or_err = QRManager.upload_card_to_supabase(clean_id, card_path)
+            if ok_up:
+                qr_url = url_or_err
+                student["card_url"] = qr_url
+
+        QRManager.generate_qr(student, qr_full, qr_url=qr_url)
+
+        student["qr_path"] = qr_rel
+        student["qr_version"] = 8
+        students[clean_id] = student
+        StudentManager._write_json(info_file, students)
+        return qr_full
 
     @staticmethod
     def register_student(student_id, name, images, overwrite=False):
@@ -153,19 +220,46 @@ class StudentManager:
                 reason += f" ({no_face_skipped} photo(s) had no clear face.)"
             return False, reason
 
-        students[student_id] = {
+        qr_rel_path = os.path.join(folder_name, "qr_code.png")
+        student_record = {
             "student_id": student_id,
             "name": name,
             "folder_name": folder_name,
             "sample_count": len(saved_vectors),
             "registered_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "image_paths": saved_photos,
+            "qr_path": qr_rel_path,
+            "qr_version": 8,
+            "card_url": "",
         }
+
+        qr_url = ""
+        upload_note = ""
+        if QRManager.is_supabase_configured():
+            first_photo = StudentManager.get_image_path(saved_photos[0])
+            student_record["card_url"] = QRManager.get_supabase_card_url(student_id)
+            card_path = QRManager.save_scanned_card(student_record, photo_path=first_photo)
+            ok_up, url_or_err = QRManager.upload_card_to_supabase(student_id, card_path)
+            if ok_up:
+                qr_url = url_or_err
+                student_record["card_url"] = qr_url
+                upload_note = " & uploaded card PNG to Supabase"
+            else:
+                student_record["card_url"] = ""
+                upload_note = f" (Supabase upload skipped: {url_or_err})"
+
+        QRManager.generate_qr(
+            student_record,
+            os.path.join(StudentManager.students_folder, qr_rel_path),
+            qr_url=qr_url,
+        )
+
+        students[student_id] = student_record
         embeddings[student_id] = saved_vectors
 
         StudentManager._write_json(info_file, students)
         StudentManager._write_json(emb_file, embeddings)
-        return True, f"Registered {name} ({student_id}) with {len(saved_vectors)} face sample(s)."
+        return True, f"Registered {name} ({student_id}) with {len(saved_vectors)} face sample(s){upload_note}."
 
     @staticmethod
     def delete_student(student_id):

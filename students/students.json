@@ -1,12 +1,49 @@
 {
-  "1": {
-    "student_id": "1",
-    "name": "Nawab Haider",
-    "folder_name": "1",
-    "sample_count": 1,
-    "registered_at": "2026-12-11 18:41:11",
+  "SU92-BSCSM-F24-637": {
+    "student_id": "SU92-BSCSM-F24-637",
+    "name": "Areesha Akif",
+    "folder_name": "SU92-BSCSM-F24-637",
+    "sample_count": 5,
+    "registered_at": "2026-12-14 10:51:53",
     "image_paths": [
-      "1\\sample_1.jpg"
-    ]
+      "SU92-BSCSM-F24-637\\sample_1.jpg",
+      "SU92-BSCSM-F24-637\\sample_2.jpg",
+      "SU92-BSCSM-F24-637\\sample_3.jpg",
+      "SU92-BSCSM-F24-637\\sample_4.jpg",
+      "SU92-BSCSM-F24-637\\sample_5.jpg"
+    ],
+    "qr_path": "SU92-BSCSM-F24-637\\qr_code.png",
+    "qr_version": 8,
+    "card_url": "https://wsowwzjqqcvoqlsuvftm.supabase.co/storage/v1/object/public/student-cards/SU92-BSCSM-F24-637.png"
+  },
+  "SU92-BSCSM-F24-348": {
+    "student_id": "SU92-BSCSM-F24-348",
+    "name": "Aleema Tariq",
+    "folder_name": "SU92-BSCSM-F24-348",
+    "sample_count": 5,
+    "registered_at": "2026-12-14 10:53:36",
+    "image_paths": [
+      "SU92-BSCSM-F24-348\\sample_1.jpg",
+      "SU92-BSCSM-F24-348\\sample_2.jpg",
+      "SU92-BSCSM-F24-348\\sample_3.jpg",
+      "SU92-BSCSM-F24-348\\sample_4.jpg",
+      "SU92-BSCSM-F24-348\\sample_5.jpg"
+    ],
+    "qr_path": "SU92-BSCSM-F24-348\\qr_code.png",
+    "qr_version": 8,
+    "card_url": "https://wsowwzjqqcvoqlsuvftm.supabase.co/storage/v1/object/public/student-cards/SU92-BSCSM-F24-348.png"
+  },
+  "123": {
+    "student_id": "123",
+    "name": "Nawab haider",
+    "folder_name": "123",
+    "sample_count": 1,
+    "registered_at": "2026-12-27 15:03:55",
+    "image_paths": [
+      "123\\sample_1.jpg"
+    ],
+    "qr_path": "123\\qr_code.png",
+    "qr_version": 8,
+    "card_url": "https://wsowwzjqqcvoqlsuvftm.supabase.co/storage/v1/object/public/student-cards/123.png"
   }
 }
