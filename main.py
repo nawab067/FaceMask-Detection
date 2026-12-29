@@ -261,9 +261,6 @@ def draw_box_and_label(frame, box, color, top_text, bottom_text=""):
         cv2.putText(frame, bottom_text, (x, y_bottom), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
 
 
-# ---------------------------------------------------------
-# Page 1: Dashboard
-# ---------------------------------------------------------
 def show_dashboard():
     render_page_header(
         "Smart Attendance Dashboard",
