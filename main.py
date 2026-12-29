@@ -987,6 +987,103 @@ def show_model_info():
                 _run_training_with_progress(epochs=retrain_epochs, overwrite=True)
 
 
+# ---------------------------------------------------------
+# Page 3: Photo Mask Detection (Uploaded Image)
+# ---------------------------------------------------------
+def show_photo_mask_detection():
+    render_page_header(
+        "Photo Mask Detection",
+        "Upload any photo to detect faces and check whether each person is wearing a mask or not.",
+    )
+
+    if not MaskDetector.is_loaded():
+        st.error(f"Mask model not loaded: {MaskDetector.error_message}")
+        return
+
+    with st.container(border=True):
+        uploaded_photo = st.file_uploader(
+            "Upload a photo (JPG, JPEG, PNG)",
+            type=["jpg", "jpeg", "png"],
+            key="photo_mask_uploader",
+        )
+
+    if uploaded_photo is None:
+        st.info("Upload an image above to detect faces and classify **WITH MASK** or **WITHOUT MASK**.")
+        return
+
+    file_bytes = np.frombuffer(uploaded_photo.read(), np.uint8)
+    image_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+    if image_bgr is None:
+        st.error("Could not read the uploaded image. Please try another JPG or PNG file.")
+        return
+
+    annotated_bgr = image_bgr.copy()
+    predictions = MaskDetector.predict_frame(image_bgr)
+    known_students = StudentManager.get_embeddings()
+
+    with_mask_count = sum(1 for p in predictions if p["has_mask"])
+    without_mask_count = len(predictions) - with_mask_count
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        render_stat_card("Faces Detected", len(predictions), "Total faces found", "#06B6D4")
+    with c2:
+        render_stat_card("With Mask", with_mask_count, "Wearing a face mask", "#EF4444")
+    with c3:
+        render_stat_card("Without Mask", without_mask_count, "No mask detected", "#10B981")
+
+    face_summaries = []
+    for idx, pred in enumerate(predictions, start=1):
+        box = pred["box"]
+        conf_pct = pred["confidence"] * 100
+        top_label = f"{pred['label']} ({conf_pct:.1f}%)"
+
+        if pred["has_mask"]:
+            draw_box_and_label(annotated_bgr, box, RED_BOX, top_label)
+            face_summaries.append((idx, True, conf_pct, "Wearing Mask"))
+        else:
+            identity_text = "No Mask"
+            if FaceRecognition.is_loaded() and known_students:
+                emb = FaceRecognition.get_embedding(image_bgr, face_data=pred["face_data"])
+                sid, sname, _ = FaceRecognition.recognize_face(emb, known_students)
+                identity_text = f"{sname} ({sid})" if sid else "Unknown Person"
+            draw_box_and_label(annotated_bgr, box, GREEN_BOX, top_label, identity_text)
+            face_summaries.append((idx, False, conf_pct, identity_text))
+
+    st.write("")
+    col_orig, col_res = st.columns(2)
+    with col_orig:
+        with st.container(border=True):
+            st.subheader("Original Photo")
+            st.image(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB), width="stretch")
+
+    with col_res:
+        with st.container(border=True):
+            st.subheader("Detection Result")
+            st.image(cv2.cvtColor(annotated_bgr, cv2.COLOR_BGR2RGB), width="stretch")
+
+            ok_encode, png_buf = cv2.imencode(".png", annotated_bgr)
+            if ok_encode:
+                st.download_button(
+                    label="Download Result Image (PNG)",
+                    data=png_buf.tobytes(),
+                    file_name="mask_detection_result.png",
+                    mime="image/png",
+                    type="primary",
+                )
+
+    with st.container(border=True):
+        st.subheader("Per-Face Classification Details")
+        if not face_summaries:
+            st.warning("No face was detected in this photo. Try a clearer, front-facing image.")
+        else:
+            for idx, has_mask, conf_pct, detail in face_summaries:
+                if has_mask:
+                    st.error(f"Face #{idx}: **WITH MASK** ({conf_pct:.1f}% confidence) — {detail}")
+                else:
+                    st.success(f"Face #{idx}: **WITHOUT MASK** ({conf_pct:.1f}% confidence) — {detail}")
+
+
 def show_mobile_card_page(student_id):
     """Display a clean Download button when opened via ?card= link."""
     render_page_header("Student ID Card", "Download your verified PNG student card below.")
@@ -1055,6 +1152,7 @@ def main():
         [
             "Dashboard",
             "Live Detection",
+            "Photo Mask Detection",
             "Student Management",
             "Attendance Records",
             "Model Information",
@@ -1089,6 +1187,8 @@ def main():
         show_dashboard()
     elif page == "Live Detection":
         show_live_detection()
+    elif page == "Photo Mask Detection":
+        show_photo_mask_detection()
     elif page == "Student Management":
         show_student_management()
     elif page == "Attendance Records":
